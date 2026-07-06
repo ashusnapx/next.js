@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 pub use turbo_tasks_macros::OperationValue;
 
 use crate::{
-    CollectiblesSource, RawVc, ReadVcFuture, ResolvedVc, TaskInput, UpcastStrict, Vc, VcValueTrait,
-    VcValueTraitCast, VcValueType, marker_trait::impl_auto_marker_trait, trace::TraceRawVcs,
+    CollectiblesSource, RawVc, ReadVcFuture, ResolvedVc, TaskId, TaskInput, UpcastStrict, Vc,
+    VcValueTrait, VcValueTraitCast, VcValueType, marker_trait::impl_auto_marker_trait,
+    trace::TraceRawVcs,
 };
 
 /// A future returned by [`OperationVc::resolve`] that connects an [`OperationVc<T>`] and resolves
@@ -82,6 +83,9 @@ impl<T: ?Sized> Unpin for ResolveOperationVcFuture<T> {}
 /// Because equality is a synchronous operation that cannot read the cell contents, even if the
 /// `OperationVc`s are not equal, it is possible that if `.await`ed, both `OperationVc`s could point
 /// to the same or equal values.
+///
+/// TODO: this could be represented by simply a TaskId instead of a Vc which would allow it to be
+/// smaller.
 ///
 /// [`.connect()`]: OperationVc::connect
 /// [reconnected]: OperationVc::connect
@@ -183,6 +187,12 @@ impl<T: ?Sized> OperationVc<T> {
         T: VcValueTrait,
     {
         self.connect().into_trait_ref().strongly_consistent()
+    }
+
+    pub fn task_id(self) -> TaskId {
+        OperationVc::into_raw(self)
+            .try_get_task_id()
+            .expect("OperationVc must have a task id") // guaranteed by the assertion in the constructor
     }
 }
 
