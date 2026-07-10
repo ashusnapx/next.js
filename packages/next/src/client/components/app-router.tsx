@@ -56,6 +56,58 @@ const globalMutable: {
   pendingMpaPath?: string
 } = {}
 
+// A Back/Forward press between a reload and hydration performs a
+// same-document traversal whose popstate fires before any listener exists,
+// leaving the browser on a different history entry than the document was
+// activated on. Detect this via the Navigation API (browsers without it
+// keep the old behavior), capture the entry's state before the first
+// history write overwrites it, and replay the traversal after mount.
+let traversalBeforeHydration: {
+  href: string
+  historyState: AppHistoryState
+} | null = null
+let didCheckForTraversalBeforeHydration = false
+
+function checkForTraversalBeforeHydration() {
+  if (didCheckForTraversalBeforeHydration) {
+    return
+  }
+  didCheckForTraversalBeforeHydration = true
+  if (typeof window.navigation === 'undefined') {
+    return
+  }
+  const activation = window.navigation.activation
+  const currentEntry = window.navigation.currentEntry
+  if (
+    activation === null ||
+    currentEntry === null ||
+    // Entry keys are stable across replaceState but not across traversals.
+    activation.entry.key === currentEntry.key
+  ) {
+    return
+  }
+  const entryHistoryState: AppHistoryState | undefined =
+    window.history.state?.__PRIVATE_NEXTJS_INTERNALS_TREE
+  if (entryHistoryState === undefined) {
+    return
+  }
+  traversalBeforeHydration = {
+    href: window.location.href,
+    historyState: entryHistoryState,
+  }
+}
+
+function replayTraversalBeforeHydration() {
+  if (traversalBeforeHydration === null) {
+    return
+  }
+  const { href, historyState } = traversalBeforeHydration
+  traversalBeforeHydration = null
+  startTransition(() => {
+    dispatchTraverseAction(href, historyState)
+  })
+}
+
 function HistoryUpdater({
   appRouterState,
 }: {
@@ -74,6 +126,8 @@ function HistoryUpdater({
       tree,
       renderedSearch,
     }
+
+    checkForTraversalBeforeHydration()
 
     // TODO: Use Navigation API if available
     const historyState = {
@@ -400,6 +454,10 @@ function Router({
 
     // Register popstate event to call onPopstate.
     window.addEventListener('popstate', onPopState)
+
+    // Handle a traversal whose popstate fired before this listener existed.
+    replayTraversalBeforeHydration()
+
     return () => {
       window.history.pushState = originalPushState
       window.history.replaceState = originalReplaceState
